@@ -16,3 +16,5 @@ jobs:
         run: lake env lean CausalLibTest/DAG.lean
       - name: Check ADMG marked-path graphoid proofs
         run: lake env lean CausalLibTest/ADMG.lean
+      - name: Check DAG and ADMG backdoor criteria
+        run: lake env lean CausalLibTest/Backdoor.lean

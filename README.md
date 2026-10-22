@@ -112,6 +112,37 @@ simplicity and marks.
 `DAG.toADMG_dSep_iff`, `DAG.toADMG_dSepSet_iff`, and
 `DAG.toADMG_dConnected_iff` establish agreement with the original DAG API.
 
+## Backdoor criterion
+
+`CausalLib/Backdoor.lean` adds `IsBackdoorPath`, `backdoorSep`,
+`backdoorSepSet`, `backdoorCriterion`, and `backdoorCriterionSet` in both
+the `DAG` and `ADMG` namespaces. They are included by `import CausalLib`.
+
+`G.backdoorCriterion x y Z` requires distinct treatment and outcome vertices,
+neither endpoint in `Z`, no directed descendant of `x` in `Z`, and blocking
+of every simple path from `x` to `y` whose first edge points into `x`.
+This is the graphical [backdoor criterion](https://ftp.cs.ucla.edu/pub/stat_ser/r355.pdf);
+the library does not yet formalize the associated probabilistic adjustment formula.
+The set version requires pairwise disjoint treatment, outcome, and adjustment
+sets, excludes descendants of every treatment, and checks backdoor blocking
+for every treatment–outcome pair. It uses paths in the original graph.
+
+In ADMGs, the first chosen mark must be `dirBack` or `bidir`.
+Blocking uses the existing marked-path rules, so bows retain their separate
+causal and bidirected paths. `ADMG.not_backdoorSep_of_bidirected` proves that
+a direct bidirected edge between the endpoints prevents backdoor blocking
+for every adjustment set.
+`ADMG.not_backdoorCriterion_of_bidirected` rules out the criterion directly.
+For treatments with no incoming arrowheads, `ADMG.backdoorSep_of_no_arrowheads`
+establishes backdoor blocking from the absence of parents and spouses.
+
+`DAG.toADMG_backdoorCriterion_iff` and
+`DAG.toADMG_backdoorCriterionSet_iff` prove that embedding a DAG preserves
+the criterion; corresponding theorems cover backdoor blocking.
+`backdoorCriterionSet_singleton` relates the set and vertex APIs.
+Adjustment sets containing a treatment descendant are ruled out by
+`not_backdoorCriterion_of_descendant` in either namespace.
+
 ## Build
 
 With Lean installed, run:
@@ -120,6 +151,7 @@ With Lean installed, run:
 lake build
 lake env lean CausalLibTest/DAG.lean
 lake env lean CausalLibTest/ADMG.lean
+lake env lean CausalLibTest/Backdoor.lean
 ```
 
 The Lean version and Mathlib dependency are pinned by `lean-toolchain` and
