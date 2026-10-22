@@ -122,7 +122,7 @@ the `DAG` and `ADMG` namespaces. They are included by `import CausalLib`.
 neither endpoint in `Z`, no directed descendant of `x` in `Z`, and blocking
 of every simple path from `x` to `y` whose first edge points into `x`.
 This is the graphical [backdoor criterion](https://ftp.cs.ucla.edu/pub/stat_ser/r355.pdf);
-the library does not yet formalize the associated probabilistic adjustment formula.
+the probability theorem described below connects this criterion to adjustment.
 The set version requires pairwise disjoint treatment, outcome, and adjustment
 sets, excludes descendants of every treatment, and checks backdoor blocking
 for every treatment–outcome pair. It uses paths in the original graph.
@@ -143,6 +143,55 @@ the criterion; corresponding theorems cover backdoor blocking.
 Adjustment sets containing a treatment descendant are ruled out by
 `not_backdoorCriterion_of_descendant` in either namespace.
 
+## Finite backdoor adjustment
+
+`CausalLib/GraphSurgery.lean` supplies `cutIncoming` and `cutOutgoing` for
+DAGs and ADMGs. Incoming surgery removes incident bidirected edges; outgoing
+surgery retains them. Edge deletion preserves acyclicity and cannot create
+directed reachability. `ADMG.dSep_cutOutgoing_of_backdoorSep` proves that
+backdoor blocking implies separation in the outgoing-deleted graph.
+
+`CausalLib/FiniteProbability.lean` defines normalized nonnegative finite
+probability tables, event probabilities, conditioning, and division-free
+conditional independence. `FiniteDistribution.ofPMF` converts a Mathlib `PMF`.
+`FiniteDistribution.adjustment` proves the standardization identity from
+consistency, conditional exchangeability, and overlap, including null
+covariate strata.
+
+`CausalLib/CausalModel.lean` defines finite `SingleWorldModel`s on ADMGs, with
+possibly different state spaces at different vertices. The explicit causal
+assumptions are consistency, invariance of non-descendants under intervention,
+and a graphical Markov property for each single-world intervention. The
+random treatment vertex retains its natural value in `randomWorld`; the
+actual `intervened` assignment forces it to the supplied value. This follows
+the random-vertex interpretation of
+[single-world intervention graphs](https://www.stats.ox.ac.uk/~evans/uai13/Richardson.pdf).
+These assumptions are model fields; deriving them from independent-error
+structural equations is not yet implemented. The adjustment formula itself
+is proved, not assumed as a model field.
+
+`SingleWorldModel.backdoor_adjustment` proves
+
+```text
+P(Y = b | do(X := a)) = sum_z P(Y = b | X = a, Z = z) P(Z = z)
+```
+
+from `G.backdoorCriterion x y Z` and `M.Overlap x a Z`.
+`SingleWorldModel.exchangeability_of_backdoor` is the graphical-to-probabilistic
+bridge used in that proof; `DAG.backdoor_adjustment` specializes it to DAGs.
+The result currently covers a single treatment and outcome vertex, with an
+arbitrary finite covariate set. The sum ranges over all joint assignments to
+that set, and the right-hand side uses only the observational distribution.
+
+Overlap requires nonzero mass for treatment `a` on each covariate stratum
+with nonzero observational mass. It does not require global positivity.
+Conditioning is represented by division and returns zero on a null event;
+the theorem never cancels a zero conditioning probability. Regression tests
+include a concrete causal model, confounded standardization (3/4 observational
+conditioning versus 1/2 after adjustment), and a counterexample showing why
+overlap cannot be omitted. General do-calculus, ID, and a constructor from
+recursive structural equations remain future work.
+
 ## Build
 
 With Lean installed, run:
@@ -152,6 +201,7 @@ lake build
 lake env lean CausalLibTest/DAG.lean
 lake env lean CausalLibTest/ADMG.lean
 lake env lean CausalLibTest/Backdoor.lean
+lake env lean CausalLibTest/Adjustment.lean
 ```
 
 The Lean version and Mathlib dependency are pinned by `lean-toolchain` and
