@@ -75,6 +75,49 @@ lemma prob_zero_of_subset (p : FiniteDistribution Ω) {E F : Ω → Prop}
 @[simp] lemma prob_false (p : FiniteDistribution Ω) : p.prob (fun _ => False) = 0 := by
   simp [prob]
 
+/-- The distribution of a finite-valued random variable. -/
+def map (p : FiniteDistribution Ω) {A : Type*} [Fintype A]
+    (f : Ω → A) : FiniteDistribution A where
+  weight a := p.prob (fun ω => f ω = a)
+  nonneg _ := p.prob_nonneg _
+  total := by
+    classical
+    unfold prob
+    rw [Finset.sum_comm]
+    simpa using p.total
+
+@[simp] theorem prob_map (p : FiniteDistribution Ω) {A : Type*} [Fintype A]
+    (f : Ω → A) (E : A → Prop) :
+    (p.map f).prob E = p.prob (fun ω => E (f ω)) := by
+  classical
+  unfold prob map
+  change (∑ a, if E a then ∑ ω, if f ω = a then p.weight ω else 0 else 0) = _
+  trans ∑ a, ∑ ω, if f ω = a then (if E a then p.weight ω else 0) else 0
+  · apply Finset.sum_congr rfl
+    intro a _
+    by_cases h : E a <;> simp [h]
+  rw [Finset.sum_comm]
+  apply Finset.sum_congr rfl
+  intro ω _
+  simp
+
+@[simp] theorem cond_map (p : FiniteDistribution Ω) {A : Type*} [Fintype A]
+    (f : Ω → A) (E C : A → Prop) :
+    (p.map f).cond E C = p.cond (fun ω => E (f ω)) (fun ω => C (f ω)) := by
+  simp [cond]
+
+@[ext] theorem ext {p q : FiniteDistribution Ω} (h : ∀ ω, p.weight ω = q.weight ω) :
+    p = q := by
+  cases p
+  cases q
+  simp_all only [mk.injEq]
+  exact funext h
+
+theorem map_map (p : FiniteDistribution Ω) {A B : Type*} [Fintype A] [Fintype B]
+    (f : Ω → A) (g : A → B) : (p.map f).map g = p.map (g ∘ f) := by
+  ext b
+  exact p.prob_map f (fun a => g a = b)
+
 /-- Partition an event by all values of a finite random variable. -/
 lemma prob_partition (p : FiniteDistribution Ω) {C : Type*} [Fintype C]
     (E : Ω → Prop) (Z : Ω → C) :

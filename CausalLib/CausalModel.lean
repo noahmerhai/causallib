@@ -1,132 +1,153 @@
-import CausalLib.GraphSurgery
-import CausalLib.FiniteProbability
+import CausalLib.StructuralEquations
+import CausalLib.LatentProjection
+import CausalLib.InterventionSemantics
+import Mathlib.Data.Fintype.Sum
 
-/-! Finite single-world causal models. The random part of an intervention world
-retains the natural treatment value and deletes its outgoing directed arrows.
-The actual intervened assignment replaces that retained value by the assigned
-value. Causal assumptions are explicit: consistency, invariance of
-non-descendants, and the single-world global Markov property. No adjustment
-identity is a field of this structure.
--/
+/-! Structural causal models with explicit hidden vertices. Observational and
+intervention assignments are solutions of recursive equations. Graphical
+compatibility is a separate proposition defining a class of models. -/
 
 namespace CausalLib
 
-variable {V : Type*} [Fintype V] [DecidableEq V]
-variable {State : V → Type*} {Ω : Type*} [Fintype Ω]
+universe u s n
 
-/-- Values of the variables in `Z`. Different vertices may have different
-state spaces. -/
-abbrev CovariateValues (State : V → Type*) (Z : Finset V) := ∀ v : Z, State v
+variable {V : Type u} [Fintype V] [DecidableEq V]
+variable {State : V → Type s} {Ω : Type n} [Fintype Ω]
 
-/-- Restrict a complete assignment to a covariate set. -/
-def covariates (f : ∀ v, State v) (Z : Finset V) : CovariateValues State Z :=
-  fun v => f v
-
-/-- A finite causal model specified by single-world potential assignments.
-`randomWorld x a` retains the natural treatment at `x`; other vertices carry
-their potential values under `do(x := a)`. The Markov contract is on this
-random-vertex graph, not on the observational graph alone.
-
-This is a semantic model class, not a construction from structural equations.
-An independent-error SCM-to-single-world-model theorem is a separate result.
--/
-structure SingleWorldModel (G : ADMG V) (State : V → Type*) (Ω : Type*) [Fintype Ω] where
+/-- A finite recursive causal model. Its exogenous law is unrestricted; any
+independence or graphical Markov assumptions must be established separately. -/
+structure CausalModel (V : Type u) [Fintype V] [DecidableEq V]
+    (State : V → Type s) (Ω : Type n) [Fintype Ω] where
+  Latent : Type u
+  latentFinite : Fintype Latent
+  latentDecidableEq : DecidableEq Latent
+  latentState : Latent → Type s
+  equations : letI := latentFinite; letI := latentDecidableEq
+    StructuralEquations (V ⊕ Latent) (Sum.elim State latentState) Ω
   law : FiniteDistribution Ω
-  observed : Ω → ∀ v, State v
-  randomWorld : (x : V) → State x → Ω → ∀ v, State v
-  natural_treatment : ∀ x a ω, randomWorld x a ω x = observed ω x
-  consistency : ∀ x a ω, observed ω x = a → ∀ v,
-    randomWorld x a ω v = observed ω v
-  nonDescendants : ∀ x a v, v ≠ x → v ∉ G.descendants x → ∀ ω,
-    randomWorld x a ω v = observed ω v
+
+attribute [instance] CausalModel.latentFinite CausalModel.latentDecidableEq
+
+namespace CausalModel
+
+variable (M : CausalModel V State Ω)
+
+/-- Lift an observed intervention, leaving all latent equations intact. -/
+def liftIntervention (I : Intervention State) : Intervention (Sum.elim State M.latentState)
+  | .inl v => I v
+  | .inr _ => none
+
+def observed (ω : Ω) (v : V) : State v :=
+  M.equations.solve Intervention.empty ω (.inl v)
+
+def intervene (I : Intervention State) (ω : Ω) (v : V) : State v :=
+  M.equations.solve (M.liftIntervention I) ω (.inl v)
+
+def intervened (x : V) (a : State x) : Ω → ∀ v, State v :=
+  M.intervene (Intervention.single x a)
+
+@[simp] theorem intervene_empty (ω : Ω) : M.intervene Intervention.empty ω = M.observed ω := by
+  have hi : M.liftIntervention Intervention.empty = Intervention.empty := by
+    funext w
+    cases w <;> rfl
+  funext v
+  simp [intervene, hi, observed]
+
+@[simp] theorem intervened_treatment (x : V) (a : State x) (ω : Ω) :
+    M.intervened x a ω x = a := by
+  apply M.equations.solve_forced
+  exact Intervention.single_at x a
+
+theorem consistency (x : V) (a : State x) (ω : Ω) (h : M.observed ω x = a) :
+    M.intervened x a ω = M.observed ω := by
+  have hs := M.equations.consistency (M.liftIntervention (Intervention.single x a)) ω
+  have he : M.equations.solve (M.liftIntervention (Intervention.single x a)) ω =
+      M.equations.solve Intervention.empty ω := by
+    apply hs
+    intro w b hw
+    cases w with
+    | inr l => cases hw
+    | inl v =>
+      by_cases hv : v = x
+      · subst v
+        have hab : a = b := Option.some.inj ((Intervention.single_at x a).symm.trans hw)
+        exact h.trans hab
+      · simp [liftIntervention, Intervention.single_other hv] at hw
+  funext v
+  exact congrFun he (.inl v)
+
+/-- The auxiliary assignment retains the natural treatment value. -/
+def randomWorld (x : V) (a : State x) (ω : Ω) : ∀ v, State v :=
+  Function.update (M.intervened x a ω) x (M.observed ω x)
+
+/-- Explicit causal compatibility, including the intervention Markov contract.
+It is not claimed for an arbitrary exogenous law. -/
+structure Compatible (G : ADMG V) : Prop where
+  projection : M.equations.graph.LatentProjection G
   markov : ∀ x a u v Z, u ≠ v → u ∉ Z → v ∉ Z →
     (G.cutOutgoing {x}).dSep u v Z →
-    law.CondIndep (fun ω => randomWorld x a ω u) (fun ω => randomWorld x a ω v)
-      (fun ω => covariates (randomWorld x a ω) Z)
+    M.law.CondIndep (fun ω => M.randomWorld x a ω u) (fun ω => M.randomWorld x a ω v)
+      (fun ω => covariates (M.randomWorld x a ω) Z)
 
-namespace SingleWorldModel
-
-variable {G : ADMG V} (M : SingleWorldModel G State Ω)
-
-/-- The actual assignment under intervention, including the forced treatment. -/
-def intervened (x : V) (a : State x) (ω : Ω) : ∀ v, State v :=
-  Function.update (M.randomWorld x a ω) x a
-
-@[simp] lemma intervened_treatment (x : V) (a : State x) (ω : Ω) :
-    M.intervened x a ω x = a := by simp [intervened]
-
-lemma intervened_other {x y : V} (h : y ≠ x) (a : State x) (ω : Ω) :
-    M.intervened x a ω y = M.randomWorld x a ω y := by simp [intervened, h]
+/-- Bridge from computed structural assignments to adjustment semantics. -/
+def semantics {G : ADMG V} (h : M.Compatible G) : InterventionSemantics G State Ω where
+  law := M.law
+  observed := M.observed
+  randomWorld := M.randomWorld
+  natural_treatment := by intros; simp [randomWorld]
+  consistency := by
+    intro x a ω ha v
+    simp only [randomWorld, M.consistency x a ω ha]
+    simp
+  nonDescendants := by
+    intro x a v hv hd ω
+    have hn : Sum.inl v ∉ M.equations.graph.descendants (Sum.inl x) :=
+      fun hm => hd (h.projection.descendants x v hm)
+    have he := M.equations.nonDescendants (.inl x) a (.inl v)
+      (fun he => hv (Sum.inl.inj he)) hn ω
+    have hi : M.liftIntervention (Intervention.single x a) =
+        Intervention.single (Sum.inl x) a := by
+      funext w
+      cases w with
+      | inl u =>
+        by_cases hu : u = x
+        · subst u; simp [liftIntervention]
+        · simp [liftIntervention, Intervention.single_other hu,
+            Intervention.single_other (show Sum.inl u ≠ Sum.inl x from fun he => hu (Sum.inl.inj he))]
+      | inr l => simp [liftIntervention, Intervention.single_other]
+    simpa [randomWorld, hv, intervened, intervene, hi, observed] using he
+  markov := h.markov
 
 noncomputable section
 
-/-- Probability of an outcome value in an actual intervention world. -/
+variable [∀ v, Fintype (State v)]
+
+def observationalDist : FiniteDistribution (∀ v, State v) := M.law.map M.observed
+
+def interventionDist (I : Intervention State) : FiniteDistribution (∀ v, State v) :=
+  M.law.map (M.intervene I)
+
+@[simp] theorem interventionDist_empty :
+    M.interventionDist Intervention.empty = M.observationalDist := by
+  unfold interventionDist observationalDist
+  congr 1
+  funext ω
+  exact M.intervene_empty ω
+
+/-- The entire queried outcome distribution after a singleton intervention. -/
+def outcomeDist (x : V) (a : State x) (y : V) : FiniteDistribution (State y) :=
+  (M.interventionDist (Intervention.single x a)).map (fun f => f y)
+
 def doProb (x : V) (a : State x) (y : V) (b : State y) : ℝ :=
-  M.law.prob (fun ω => M.intervened x a ω y = b)
+  (M.interventionDist (Intervention.single x a)).prob (fun f => f y = b)
 
-/-- The observational adjustment functional. It refers only to observed
-variables, the observational law, and the supplied treatment/outcome values. -/
-def adjustmentFunctional (x : V) (a : State x) (y : V) (b : State y)
-    (Z : Finset V) [∀ v, Fintype (State v)] : ℝ :=
-  ∑ z : CovariateValues State Z,
-    M.law.cond (fun ω => M.observed ω y = b)
-      (fun ω => M.observed ω x = a ∧ covariates (M.observed ω) Z = z) *
-    M.law.prob (fun ω => covariates (M.observed ω) Z = z)
+@[simp] theorem outcomeDist_weight (x : V) (a : State x) (y : V) (b : State y) :
+    (M.outcomeDist x a y).weight b = M.doProb x a y b := rfl
 
-/-- Treatment support on every observational covariate stratum with positive
-mass. This does not require global strict positivity of the joint law. -/
-def Overlap (x : V) (a : State x) (Z : Finset V) : Prop :=
-  ∀ z : CovariateValues State Z,
-    M.law.prob (fun ω => covariates (M.observed ω) Z = z) ≠ 0 →
-    M.law.prob (fun ω => M.observed ω x = a ∧ covariates (M.observed ω) Z = z) ≠ 0
-
-lemma covariates_invariant {x : V} (a : State x) {Z : Finset V}
-    (hx : x ∉ Z) (hd : Disjoint (G.descendants x) Z) (ω : Ω) :
-    covariates (M.randomWorld x a ω) Z = covariates (M.observed ω) Z := by
-  funext v
-  apply M.nonDescendants x a v
-  · intro he
-    exact hx (he ▸ v.property)
-  · intro hv
-    exact Finset.disjoint_left.mp hd hv v.property
-
-/-- Backdoor blocking yields conditional exchangeability in every model
-satisfying the single-world Markov contract. -/
-theorem exchangeability_of_backdoor {x y : V} {Z : Finset V}
-    (h : G.backdoorCriterion x y Z) (a : State x) :
-    M.law.CondIndep (fun ω => M.randomWorld x a ω y)
-      (fun ω => M.observed ω x) (fun ω => covariates (M.observed ω) Z) := by
-  have hs := G.dSep_cutOutgoing_of_backdoorSep h.1 h.2.2.2.2
-  have hm := M.markov x a y x Z h.1.symm h.2.2.1 h.2.1
-    ((G.cutOutgoing {x}).dSep_symm x y Z hs)
-  simpa only [M.natural_treatment,
-    M.covariates_invariant a h.2.1 h.2.2.2.1] using hm
-
-/-- The backdoor adjustment formula, including its graphical criterion,
-causal-model assumptions, and observational overlap requirement. -/
-theorem backdoor_adjustment [∀ v, Fintype (State v)] {x y : V} {Z : Finset V}
-    (h : G.backdoorCriterion x y Z) (a : State x) (b : State y)
-    (overlap : M.Overlap x a Z) :
-    M.doProb x a y b = M.adjustmentFunctional x a y b Z := by
-  have hadj := M.law.adjustment (fun ω => M.observed ω y)
-    (fun ω => M.randomWorld x a ω y) (fun ω => M.observed ω x)
-    (fun ω => covariates (M.observed ω) Z) a b
-    (fun ω ht => M.consistency x a ω ht y)
-    (M.exchangeability_of_backdoor h a) overlap
-  simpa only [doProb, M.intervened_other h.1.symm, adjustmentFunctional] using hadj
+@[simp] theorem doProb_eq (x : V) (a : State x) (y : V) (b : State y) :
+    M.doProb x a y b = M.law.prob (fun ω => M.intervened x a ω y = b) := by
+  exact M.law.prob_map _ _
 
 end
-end SingleWorldModel
-
-namespace DAG
-
-/-- DAG specialization through the separation-preserving ADMG embedding. -/
-theorem backdoor_adjustment (D : DAG V) (M : SingleWorldModel D.toADMG State Ω)
-    [∀ v, Fintype (State v)] {x y : V} {Z : Finset V}
-    (h : D.backdoorCriterion x y Z) (a : State x) (b : State y)
-    (overlap : M.Overlap x a Z) :
-    M.doProb x a y b = M.adjustmentFunctional x a y b Z :=
-  M.backdoor_adjustment ((D.toADMG_backdoorCriterion_iff x y Z).mpr h) a b overlap
-
-end DAG
+end CausalModel
 end CausalLib

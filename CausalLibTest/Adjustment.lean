@@ -44,7 +44,7 @@ private def world (x : Fin 2) (a ω : Bool) (v : Fin 2) : Bool :=
   if x = 0 ∧ v = 1 then a else ω
 
 private def model (p : FiniteDistribution Bool) :
-    SingleWorldModel edge.toADMG (fun _ => Bool) Bool where
+    InterventionSemantics edge.toADMG (fun _ => Bool) Bool where
   law := p
   observed ω _ := ω
   randomWorld := world
@@ -106,7 +106,7 @@ example (a b : Bool) :
   edge.backdoor_adjustment (model half) backdoor a b (overlap a)
 
 example : (model half).doProb 0 true 1 true = 1 := by
-  norm_num [SingleWorldModel.doProb, SingleWorldModel.intervened, model, world,
+  norm_num [InterventionSemantics.doProb, InterventionSemantics.intervened, model, world,
     FiniteDistribution.prob, half, Fintype.sum_bool]
 
 example : half.prob (fun ω => (model half).observed ω 1 = true) = 1 / 2 := by
@@ -118,7 +118,7 @@ example (a ω : Bool) : (model half).intervened 0 a ω 0 = a := by simp
 -- Overlap is necessary. An unobserved treatment can have an intervention
 -- probability of one while the zero-denominator convention returns zero.
 example : (model point).doProb 0 true 1 true = 1 := by
-  norm_num [SingleWorldModel.doProb, SingleWorldModel.intervened, model, world,
+  norm_num [InterventionSemantics.doProb, InterventionSemantics.intervened, model, world,
     FiniteDistribution.prob, point, Fintype.sum_bool]
 
 example : ¬ (model point).Overlap 0 true ∅ := by
@@ -131,7 +131,7 @@ example : ¬ (model point).Overlap 0 true ∅ := by
   norm_num [FiniteDistribution.prob, point, Fintype.sum_bool] at hp
 
 example : (model point).adjustmentFunctional 0 true 1 true ∅ = 0 := by
-  unfold SingleWorldModel.adjustmentFunctional
+  unfold InterventionSemantics.adjustmentFunctional
   apply Finset.sum_eq_zero
   intro z _
   have hz : ∀ f : Fin 2 → Bool, covariates f ∅ = z := fun f => empty_covariates f z
@@ -190,7 +190,7 @@ example : point.prob (fun _ => True) =
 open Lean in
 run_cmd do
   let env ← getEnv
-  let mut todo := [``SingleWorldModel.backdoor_adjustment, ``DAG.backdoor_adjustment,
+  let mut todo := [``InterventionSemantics.backdoor_adjustment, ``DAG.backdoor_adjustment,
     ``FiniteDistribution.adjustment]
   let mut seen : NameSet := {}
   while !todo.isEmpty do
@@ -208,7 +208,7 @@ run_cmd do
             if (dep.toString.splitOn ".").contains "CausalLib" then
               todo := dep :: todo
   for required in [``ADMG.dSep_cutOutgoing_of_backdoorSep, ``FiniteDistribution.adjustment,
-      ``SingleWorldModel.exchangeability_of_backdoor] do
+      ``InterventionSemantics.exchangeability_of_backdoor] do
     unless seen.contains required do
       throwError "Adjustment theorem did not use required bridge: {required}"
 

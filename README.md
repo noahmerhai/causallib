@@ -158,27 +158,54 @@ conditional independence. `FiniteDistribution.ofPMF` converts a Mathlib `PMF`.
 consistency, conditional exchangeability, and overlap, including null
 covariate strata.
 
-`CausalLib/CausalModel.lean` defines finite `SingleWorldModel`s on ADMGs, with
-possibly different state spaces at different vertices. The explicit causal
-assumptions are consistency, invariance of non-descendants under intervention,
-and a graphical Markov property for each single-world intervention. The
-random treatment vertex retains its natural value in `randomWorld`; the
-actual `intervened` assignment forces it to the supplied value. This follows
-the random-vertex interpretation of
-[single-world intervention graphs](https://www.stats.ox.ac.uk/~evans/uai13/Richardson.pdf).
-These assumptions are model fields; deriving them from independent-error
-structural equations is not yet implemented. The adjustment formula itself
-is proved, not assumed as a model field.
+`CausalLib/StructuralEquations.lean` defines recursive equations on a full DAG,
+with dependent state spaces and an explicit rank decreasing along parent edges.
+`solve` computes the unique solution after replacing any selected equations by
+constants. Uniqueness, consistency for simultaneous interventions, agreement on
+parent-closed sets, and non-descendant invariance are proved from the equations.
 
-`SingleWorldModel.backdoor_adjustment` proves
+`CausalLib/CausalModel.lean` defines `CausalModel V State Ω`. Full vertices are
+`V ⊕ M.Latent`: observed vertices and explicitly hidden vertices. The model
+contains the structural equations and an exogenous law on the finite space `Ω`.
+`observed`, `intervene`, and `intervened` are computed from those equations.
+Interventions replace only observed equations and leave latent equations intact.
+The noise law is unrestricted: independence is not implicit in this definition.
+
+`CausalLib/LatentProjection.lean` defines an exact latent-projection relation.
+A directed observed edge corresponds to a directed path with hidden interior;
+a bidirected edge corresponds to a hidden common cause with such paths to both
+endpoints. Bows are allowed. Without hidden vertices the directed-path relation
+reduces to a directed edge. `DAG.latentProjection` constructs the induced ADMG,
+proves its acyclicity, and satisfies the relation by `latentProjection_spec`.
+The construction uses classical decisions of path existence; an executable
+finite search is not implemented. The projection relation also proves preservation
+of observed directed descendants.
+
+`M.Compatible G` defines the class of causal models used for inference on `G`.
+It requires the latent-projection relation and an intervention Markov condition.
+**The Markov condition is an explicit compatibility hypothesis. It is not yet
+derived automatically from independent exogenous errors and latent projection.**
+Consistency and non-descendant invariance are derived from structural equations
+when constructing `M.semantics`.
+
+`CausalLib/InterventionSemantics.lean` holds the supporting `InterventionSemantics`
+structure and the original adjustment proof. Its `randomWorld` retains the
+natural treatment value for the exchangeability argument; the actual intervention
+forces treatment. This follows the random-vertex interpretation of
+[single-world intervention graphs](https://www.stats.ox.ac.uk/~evans/uai13/Richardson.pdf).
+The public structural model is named `CausalModel`.
+
+`CausalLib/Adjustment.lean` defines `FiniteDistribution.adjustmentFunctional`
+directly on an observed joint distribution and proves `CausalModel.backdoor_adjustment`:
 
 ```text
 P(Y = b | do(X := a)) = sum_z P(Y = b | X = a, Z = z) P(Z = z)
 ```
 
-from `G.backdoorCriterion x y Z` and `M.Overlap x a Z`.
-`SingleWorldModel.exchangeability_of_backdoor` is the graphical-to-probabilistic
-bridge used in that proof; `DAG.backdoor_adjustment` specializes it to DAGs.
+from `M.Compatible G`, `G.backdoorCriterion x y Z`, and `M.Overlap x a Z`.
+`InterventionSemantics.exchangeability_of_backdoor` is the graphical-to-probabilistic
+bridge used in that proof. The supporting `DAG.backdoor_adjustment` specializes
+the semantic theorem to DAGs; the public structural theorem accepts `D.toADMG`.
 The result currently covers a single treatment and outcome vertex, with an
 arbitrary finite covariate set. The sum ranges over all joint assignments to
 that set, and the right-hand side uses only the observational distribution.
@@ -189,8 +216,38 @@ Conditioning is represented by division and returns zero on a null event;
 the theorem never cancels a zero conditioning probability. Regression tests
 include a concrete causal model, confounded standardization (3/4 observational
 conditioning versus 1/2 after adjustment), and a counterexample showing why
-overlap cannot be omitted. General do-calculus, ID, and a constructor from
-recursive structural equations remain future work.
+overlap cannot be omitted.
+
+## Observational model classes and identification
+
+`FiniteDistribution.map`, `prob_map`, `cond_map`, and `map_map` provide pushforward
+distributions and probability transport. `M.observationalDist` is a distribution
+on observed assignments, and `M.interventionDist I` is the corresponding
+distribution after a simultaneous intervention. Neither distribution exposes `Ω`.
+
+`CausalLib/Identification.lean` defines `ObservationalModelClass G p` and
+`IdentifiableAt G p x a y`. Identification means that every pair of compatible
+models producing `p` agrees on the outcome probabilities after `do(x := a)`.
+The models may have different noise-space types, hidden vertices, and equations.
+`backdoor_identifiable` proves this result under the graphical criterion and
+overlap in `p`. `CausalModel.doProb_eq_of_observationalDist_eq` gives the direct
+pairwise formulation. `CausalModel.outcomeDist_eq_of_observationalDist_eq` identifies
+the entire queried outcome distribution. Overlap is necessary; identification is
+stated at supported observational distributions rather than asserting
+identification at every law.
+
+Regression tests build a structural chain, prove its compatibility, compute its
+observational and intervention probabilities, and compare models on `Bool` and
+`Bool × Unit` noise spaces. Hidden-mediator and hidden-fork examples exercise latent
+projection and preservation of descendants. Two compatible models of a confounded
+bow graph have the same observations but different intervention distributions,
+formally refuting identification for that example.
+A dependency audit rejects project axioms and unfinished
+proofs and requires the structural and graphical bridges.
+
+General do-calculus, the general ID algorithm, executable latent-projection search,
+and automatic derivation of the Markov compatibility condition from independent-error
+structural models remain future work.
 
 ## Build
 
@@ -202,6 +259,8 @@ lake env lean CausalLibTest/DAG.lean
 lake env lean CausalLibTest/ADMG.lean
 lake env lean CausalLibTest/Backdoor.lean
 lake env lean CausalLibTest/Adjustment.lean
+lake env lean CausalLibTest/Identification.lean
+lake env lean CausalLibTest/LatentModels.lean
 ```
 
 The Lean version and Mathlib dependency are pinned by `lean-toolchain` and

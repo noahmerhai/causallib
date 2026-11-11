@@ -20,3 +20,7 @@ jobs:
         run: lake env lean CausalLibTest/Backdoor.lean
       - name: Check finite causal models and backdoor adjustment
         run: lake env lean CausalLibTest/Adjustment.lean
+      - name: Check structural equations and backdoor identification
+        run: lake env lean CausalLibTest/Identification.lean
+      - name: Check latent models and non-identification
+        run: lake env lean CausalLibTest/LatentModels.lean
