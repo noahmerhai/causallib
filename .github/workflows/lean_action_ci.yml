@@ -24,3 +24,5 @@ jobs:
         run: lake env lean CausalLibTest/Identification.lean
       - name: Check latent models and non-identification
         run: lake env lean CausalLibTest/LatentModels.lean
+      - name: Check executable identification
+        run: lake env lean CausalLibTest/ID.lean

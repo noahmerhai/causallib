@@ -7,3 +7,8 @@ import CausalLib.FiniteProbability
 import CausalLib.CausalModel
 import CausalLib.Adjustment
 import CausalLib.Identification
+import CausalLib.DoCalculus
+import CausalLib.Rule3Graph
+import CausalLib.Frontdoor
+import CausalLib.ID
+import CausalLib.IDSubgraph

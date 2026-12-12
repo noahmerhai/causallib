@@ -164,27 +164,17 @@ with dependent state spaces and an explicit rank decreasing along parent edges.
 constants. Uniqueness, consistency for simultaneous interventions, agreement on
 parent-closed sets, and non-descendant invariance are proved from the equations.
 
-`CausalLib/CausalModel.lean` defines `CausalModel V State Ω`. Full vertices are
-`V ⊕ M.Latent`: observed vertices and explicitly hidden vertices. The model
+`CausalLib/CausalModel.lean` defines `CausalModel V L State Ω`. The full vertex
+type `V ⊕ L` includes the observed vertices and explicitly hidden vertices. The model
 contains the structural equations and an exogenous law on the finite space `Ω`.
 `observed`, `intervene`, and `intervened` are computed from those equations.
 Interventions replace only observed equations and leave latent equations intact.
 The noise law is unrestricted: independence is not implicit in this definition.
 
-`CausalLib/LatentProjection.lean` defines an exact latent-projection relation.
-A directed observed edge corresponds to a directed path with hidden interior;
-a bidirected edge corresponds to a hidden common cause with such paths to both
-endpoints. Bows are allowed. Without hidden vertices the directed-path relation
-reduces to a directed edge. `DAG.latentProjection` constructs the induced ADMG,
-proves its acyclicity, and satisfies the relation by `latentProjection_spec`.
-The construction uses classical decisions of path existence; an executable
-finite search is not implemented. The projection relation also proves preservation
-of observed directed descendants.
-
-`M.Compatible G` defines the class of causal models used for inference on `G`.
-It requires the latent-projection relation and an intervention Markov condition.
-**The Markov condition is an explicit compatibility hypothesis. It is not yet
-derived automatically from independent exogenous errors and latent projection.**
+`M.Compatible D` requires the structural equations to have the full DAG `D`
+and assumes the intervention Markov condition on that DAG. In each singleton
+intervention world, d-separation in `D.cutOutgoing {x}` implies conditional
+independence of the corresponding random variables, including hidden variables.
 Consistency and non-descendant invariance are derived from structural equations
 when constructing `M.semantics`.
 
@@ -202,10 +192,11 @@ directly on an observed joint distribution and proves `CausalModel.backdoor_adju
 P(Y = b | do(X := a)) = sum_z P(Y = b | X = a, Z = z) P(Z = z)
 ```
 
-from `M.Compatible G`, `G.backdoorCriterion x y Z`, and `M.Overlap x a Z`.
-`InterventionSemantics.exchangeability_of_backdoor` is the graphical-to-probabilistic
-bridge used in that proof. The supporting `DAG.backdoor_adjustment` specializes
-the semantic theorem to DAGs; the public structural theorem accepts `D.toADMG`.
+from `M.Compatible D`, the backdoor criterion on `D`, and `M.Overlap x a Z`.
+The criterion uses the observed endpoints `Sum.inl x` and `Sum.inl y` and the
+observed adjustment set `Z.map Function.Embedding.inl` inside the full DAG.
+`CausalModel.exchangeability_of_backdoor` transfers the resulting conditional
+independence to the observed assignments.
 The result currently covers a single treatment and outcome vertex, with an
 arbitrary finite covariate set. The sum ranges over all joint assignments to
 that set, and the right-hand side uses only the observational distribution.
@@ -225,10 +216,10 @@ distributions and probability transport. `M.observationalDist` is a distribution
 on observed assignments, and `M.interventionDist I` is the corresponding
 distribution after a simultaneous intervention. Neither distribution exposes `Ω`.
 
-`CausalLib/Identification.lean` defines `ObservationalModelClass G p` and
-`IdentifiableAt G p x a y`. Identification means that every pair of compatible
-models producing `p` agrees on the outcome probabilities after `do(x := a)`.
-The models may have different noise-space types, hidden vertices, and equations.
+`CausalLib/Identification.lean` defines `ObservationalModelClass D p` and
+`IdentifiableAt D p x a y`. Identification means that every pair of compatible
+models with full DAG `D` producing `p` agrees on the outcome probabilities
+after `do(x := a)`. The models may have different noise-space types and equations.
 `backdoor_identifiable` proves this result under the graphical criterion and
 overlap in `p`. `CausalModel.doProb_eq_of_observationalDist_eq` gives the direct
 pairwise formulation. `CausalModel.outcomeDist_eq_of_observationalDist_eq` identifies
@@ -238,16 +229,75 @@ identification at every law.
 
 Regression tests build a structural chain, prove its compatibility, compute its
 observational and intervention probabilities, and compare models on `Bool` and
-`Bool × Unit` noise spaces. Hidden-mediator and hidden-fork examples exercise latent
-projection and preservation of descendants. Two compatible models of a confounded
-bow graph have the same observations but different intervention distributions,
+`Bool × Unit` noise spaces. A hidden mediator is counted in directed reachability.
+Two compatible models with a hidden common cause in the same full DAG have the
+same observations but different intervention distributions,
 formally refuting identification for that example.
 A dependency audit rejects project axioms and unfinished
 proofs and requires the structural and graphical bridges.
 
-General do-calculus, the general ID algorithm, executable latent-projection search,
-and automatic derivation of the Markov compatibility condition from independent-error
-structural models remain future work.
+## Front-door adjustment and do-calculus
+
+`CausalLib/Frontdoor.lean` proves the single-mediator front-door formula. The
+full-DAG certificate gives backdoor blocking for treatment to mediator and for
+mediator to outcome given treatment. It also certifies that the mediator
+intercepts every directed treatment–outcome path. Edge deletion preserves the
+separation needed to exchange observation of the mediator for an intervention
+under the fixed treatment. `FrontdoorOverlap` supplies support for the observed
+conditionals.
+
+For treatment `x`, mediator `m`, and outcome `y`, the functional is
+
+```text
+P(Y = b | do(X = a)) =
+  sum_c P(M = c | X = a) sum_t P(Y = b | M = c, X = t) P(X = t)
+```
+
+`CausalLib/DoCalculus.lean` proves observation insertion and deletion and
+action–observation exchange from `StructuralEquations.SplitMarkov`, a
+joint-assignment Markov condition on the full mutilated DAG. It proves action
+insertion and deletion in the intervention-indicator formulation from
+`StructuralEquations.RegimeMarkov`. That rule checks separation from an
+independently randomized switch and requires conditioning support in both
+regimes. `DAG.actionDeletionGraph` gives the usual incoming-edge deletion
+criterion. `StructuralEquations.rule3_graph_iff` proves equivalence with the
+switch graph test, and `do_rule3_actionDeletion` applies Rule 3 directly with
+the incoming-edge deletion criterion.
+
+## Executable identification
+
+`DAG.identify order treatments outcomes` implements Tian–Pearl ID for sets of
+observed treatments and outcomes in full-DAG causal Bayesian networks. It takes
+a topological order of the observed vertices and computes ancestors and
+c-components directly through hidden vertices. It returns an `IDExpr` in the
+observed joint law or an `IDError` describing the failure.
+`IDExpr.eval` evaluates the expression in a finite distribution.
+`IDExpr.evalWeights` also supports executable exact rational evaluation.
+Evaluation returns `none` on a zero denominator.
+
+The executable ID procedure has regression coverage for front-door
+identification, a hidden mediator, joint outcomes, and a confounded bow.
+`CausalModel.kernelMass_observedAncestors` proves ancestral pruning from the
+structural equations. `CausalModel.identify_sound` proves that every returned
+estimand evaluates to the joint intervention probability for models with
+independent local equation noises and a strictly positive observed law.
+`componentLaws_of_independentNoise` derives both the component product and
+the topological prefix extraction formula. The graph-level statement
+`DAG.jointEffectIdentifiable_of_identify` quantifies over observed state spaces
+and models sharing an observed law. For valid inputs,
+`identify_succeeds_iff_no_obstruction` characterizes success by the absence
+of a pair of nested c-components. The smaller component belongs to the query's
+observed ancestor set. Inside the larger component, every vertex is an
+ancestor of some vertex of the smaller one. The larger component intersects
+the treatment set. ID succeeds whenever no
+hidden vertex parents an observed vertex. The bow regression constructs two
+independent-noise models with the same strictly positive observed law and
+different effects. General graph-level completeness still requires constructing
+such witnesses for every failed query. `IdentifiableAt` concerns a fixed distribution and state family.
+For example, the bow graph rejects the graph-level query even though models
+whose outcome state is `Unit` all agree at every observed distribution.
+The algorithm follows
+[Huang and Valtorta, UAI 2006](https://www.cse.sc.edu/~mgv/papers/HuangValtortaUAI06.pdf).
 
 ## Build
 
@@ -261,6 +311,7 @@ lake env lean CausalLibTest/Backdoor.lean
 lake env lean CausalLibTest/Adjustment.lean
 lake env lean CausalLibTest/Identification.lean
 lake env lean CausalLibTest/LatentModels.lean
+lake env lean CausalLibTest/ID.lean
 ```
 
 The Lean version and Mathlib dependency are pinned by `lean-toolchain` and

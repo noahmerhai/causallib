@@ -8,11 +8,6 @@ open CausalLib
 
 noncomputable section
 
-private def edge : DAG Bool where
-  adj a b := decide (a = false ∧ b = true)
-  no_self_loop := by decide
-  acyclic := by decide
-
 private def fullGraph : DAG (Bool ⊕ Empty) where
   adj a b := decide (a = .inl false ∧ b = .inl true)
   no_self_loop := by decide
@@ -33,10 +28,7 @@ private def equations {Ω : Type} (noise : Ω → Bool) :
     | .inr e => nomatch e
 
 private def model {Ω : Type} [Fintype Ω] (p : FiniteDistribution Ω) (noise : Ω → Bool) :
-    CausalModel Bool (fun _ => Bool) Ω where
-  Latent := Empty
-  latentFinite := inferInstance
-  latentDecidableEq := inferInstance
+    CausalModel Bool Empty (fun _ => Bool) Ω where
   latentState := fun _ => Bool
   equations := equations noise
   law := p
@@ -62,42 +54,44 @@ private lemma randomWorld_eq {Ω : Type} [Fintype Ω] (p : FiniteDistribution Ω
     simp [CausalModel.randomWorld, intervened_eq, observed_eq]
 
 private lemma compatible {Ω : Type} [Fintype Ω] (p : FiniteDistribution Ω)
-    (noise : Ω → Bool) : (model p noise).Compatible edge.toADMG := by
-  constructor
-  · constructor
-    · intro x y
-      change edge.toADMG.hasEdge x y = true ↔ fullGraph.HiddenDirectedPath (.inl x) (.inl y)
-      rw [DAG.hiddenDirectedPath_iff_edge]
-      cases x <;> cases y <;> decide
-    · intro x y
-      simp [model, edge, DAG.toADMG]
-  · intro x a u v Z hne _ _ hs
-    change p.CondIndep _ _ _
-    cases u <;> cases v
-    · exact False.elim (hne rfl)
-    · cases x
-      · simpa [randomWorld_eq] using p.condIndep_const_right a noise
-          (fun ω => covariates ((model p noise).randomWorld false a ω) Z)
-      · have hf := hs [false, true] [.dirFwd] (by decide) rfl rfl
-        change false = true at hf
-        contradiction
-    · cases x
-      · simpa [randomWorld_eq] using p.condIndep_const_left a noise
-          (fun ω => covariates ((model p noise).randomWorld false a ω) Z)
-      · have hf := hs [true, false] [.dirBack] (by decide) rfl rfl
-        change false = true at hf
-        contradiction
-    · exact False.elim (hne rfl)
+    (noise : Ω → Bool) : (model p noise).Compatible fullGraph := by
+  refine ⟨rfl, ?_⟩
+  intro x a u v Z hne _ _ hs
+  cases x with
+  | inr x => exact x.elim
+  | inl x =>
+    cases u with
+    | inr u => exact u.elim
+    | inl u =>
+      cases v with
+      | inr v => exact v.elim
+      | inl v =>
+        simp only [CausalModel.fullRandomWorld_observed]
+        change p.CondIndep _ _ _
+        cases u <;> cases v
+        · exact False.elim (hne rfl)
+        · cases x
+          · simpa [randomWorld_eq] using p.condIndep_const_right a noise _
+          · have hf := hs [.inl false, .inl true] (by
+              exact ⟨List.isChain_pair.mpr (Or.inl rfl), by decide⟩) rfl rfl
+            cases hf
+        · cases x
+          · simpa [randomWorld_eq] using p.condIndep_const_left a noise _
+          · have hf := hs [.inl true, .inl false] (by
+              exact ⟨List.isChain_pair.mpr (Or.inr rfl), by decide⟩) rfl rfl
+            cases hf
+        · exact False.elim (hne rfl)
 
 private def half : FiniteDistribution Bool where
   weight _ := 1 / 2
   nonneg _ := by norm_num
   total := by norm_num [Fintype.sum_bool]
 
-private lemma backdoor : edge.toADMG.backdoorCriterion false true ∅ := by
-  apply (edge.toADMG_backdoorCriterion_iff _ _ _).mpr
+private lemma backdoor :
+    fullGraph.backdoorCriterion (.inl false) (.inl true)
+      ((∅ : Finset Bool).map Function.Embedding.inl) := by
   refine ⟨by decide, by simp, by simp, by simp, ?_⟩
-  apply edge.backdoorSep_of_no_parents
+  apply fullGraph.backdoorSep_of_no_parents
   decide
 
 private lemma overlap (a : Bool) : (model half id).Overlap false a ∅ := by
@@ -125,10 +119,10 @@ example : (model half id).observationalDist.prob (fun f => f true = true) = 1 / 
 
 -- Back-door identification is a statement about the whole compatible class.
 example (a : Bool) :
-    IdentifiableAt edge.toADMG (model half id).observationalDist false a true :=
+    IdentifiableAt fullGraph (model half id).observationalDist false a true :=
   backdoor_identifiable (State := fun _ : Bool => Bool) backdoor a (overlap a)
 
-example : ObservationalModelClass.{0, 0, 0} edge.toADMG (model half id).observationalDist :=
+example : ObservationalModelClass.{0, 0, 0} fullGraph (model half id).observationalDist :=
   ⟨Bool, inferInstance, model half id, compatible half id, rfl⟩
 
 example : (model half id).interventionDist Intervention.empty =
@@ -160,33 +154,13 @@ example (a : Bool) :
     (model half id) (model expandedLaw Prod.fst) (compatible _ _) (compatible _ _)
     sameObserved backdoor a (overlap a)
 
--- An explicit hidden fork gives two directed latent paths to observed endpoints.
-private def hiddenFork : DAG (Bool ⊕ Unit) where
-  adj a b := decide (a = .inr () ∧ (b = .inl false ∨ b = .inl true))
-  no_self_loop := by decide
-  acyclic := by decide
-
-example : hiddenFork.HiddenCause () false ∧ hiddenFork.HiddenCause () true := by
-  constructor <;> apply DAG.hiddenDirectedPath_of_edge <;> decide
-
-example : hiddenFork.LatentProjection hiddenFork.latentProjection := hiddenFork.latentProjection_spec
-
-example : hiddenFork.latentProjection.bidirected false true = true := by
-  apply (hiddenFork.latentProjection_spec.bidirected false true).mpr
-  refine ⟨by decide, (), ?_, ?_⟩ <;> apply DAG.hiddenDirectedPath_of_edge <;> decide
-
 private def hiddenChain : DAG (Bool ⊕ Unit) where
   adj a b := decide ((a = .inl false ∧ b = .inr ()) ∨ (a = .inr () ∧ b = .inl true))
   no_self_loop := by decide
   acyclic := by decide
 
--- A hidden mediator is compressed into an observed edge and preserves descendants.
-example : hiddenChain.latentProjection.hasEdge false true = true := by
-  apply (hiddenChain.latentProjection_spec.directed false true).mpr
-  exact ⟨[.inl false, .inr (), .inl true], by decide, by decide, rfl, rfl, by decide, by simp⟩
-
-example : true ∈ hiddenChain.latentProjection.descendants false :=
-  hiddenChain.latentProjection_spec.descendants false true (by decide)
+-- A directed path through a hidden mediator counts for descendant exclusion.
+example : Sum.inl true ∈ hiddenChain.descendants (.inl false) := by decide
 
 -- Simultaneous interventions force each assigned structural equation.
 example (ω : Bool) :
@@ -228,8 +202,7 @@ run_cmd do
   let env ← getEnv
   let mut todo := [``backdoor_identifiable, ``CausalModel.outcomeDist_eq_of_observationalDist_eq,
     ``CausalModel.consistency,
-    ``StructuralEquations.solution_unique, ``StructuralEquations.nonDescendants,
-    ``DAG.latentProjection_spec]
+    ``StructuralEquations.solution_unique, ``StructuralEquations.nonDescendants]
   let mut seen : NameSet := {}
   while !todo.isEmpty do
     let name := todo.head!
@@ -246,7 +219,7 @@ run_cmd do
             if (dep.toString.splitOn ".").contains "CausalLib" then
               todo := dep :: todo
   for required in [``CausalModel.semantics, ``StructuralEquations.consistency,
-      ``DAG.LatentProjection.descendants,
+      ``CausalModel.InterventionMarkov, ``DAG.toADMG_dSep_iff,
       ``ADMG.dSep_cutOutgoing_of_backdoorSep, ``FiniteDistribution.adjustment] do
     unless seen.contains required do
       throwError "Identification did not use required bridge: {required}"
